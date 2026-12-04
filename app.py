@@ -20,31 +20,51 @@ with st.sidebar:
         pd.DataFrame({"Προϊόν": ["Grill Cheese Block"], "Μήνες ζωής": [12]}),
         num_rows="dynamic", hide_index=True, key="catalog",
     ).dropna(subset=["Προϊόν"])
-    catalog = {r["Προϊόν"]: r for _, r in catalog_df.iterrows()}
+    catalog = {str(r["Προϊόν"]).strip(): r for _, r in catalog_df.iterrows() if str(r["Προϊόν"]).strip()}
 
 st.markdown("Συμπλήρωσε **μία γραμμή ανά LOT**. Ο αριθμός παλέτας ομαδοποιεί τα LOT της ίδιας παλέτας. "
             "Μπορείς να κάνεις επικόλληση (copy/paste) απευθείας από Excel.")
 
 # ---- Πίνακας εισαγωγής ----
-if "rows" not in st.session_state:
-    st.session_state.rows = pd.DataFrame({
-        "Παλέτα": [1, 2, 2],
-        "Προϊόν": ["Grill Cheese Block"] * 3,
-        "Ημ. παραγωγής": ["13/11/2026", "13/11/2026", "16/11/2026"],
-        "Κιλά": [936.0, 169.0, 740.0],
-        "Κιβώτια": [72, 13, 68],
-    })
+DEFAULT_ROWS = pd.DataFrame({
+    "Παλέτα": [1, 2, 2],
+    "Προϊόν": ["Grill Cheese Block"] * 3,
+    "Ημ. παραγωγής": ["13/11/2026", "13/11/2026", "16/11/2026"],
+    "Κιλά": [936.0, 169.0, 740.0],
+    "Κιβώτια": [72, 13, 68],
+})
+
+# Τρέχουσα κατάσταση του πίνακα (όπως ήταν στο τελευταίο refresh, με όλες τις αλλαγές σου)
+current = st.session_state.get("last_rows", DEFAULT_ROWS)
+used = [str(p).strip() for p in current["Προϊόν"].dropna() if str(p).strip()]
+# Λίστα επιλογών = κατάλογος + ό,τι ήδη χρησιμοποιείται στον πίνακα (ώστε να μη «χαλάσει» καμία γραμμή)
+options = list(dict.fromkeys(list(catalog) + used))
+
+# Όταν αλλάζει η λίστα προϊόντων, ο πίνακας ξαναδημιουργείται ξεκινώντας από τα ΤΡΕΧΟΝΤΑ δεδομένα,
+# άρα δεν χάνεται τίποτα. Όσο η λίστα δεν αλλάζει, ο πίνακας μένει ανέγγιχτος.
+if st.session_state.get("options_sig") != options:
+    st.session_state.options_sig = options
+    st.session_state.table_base = current
+    st.session_state.table_ver = st.session_state.get("table_ver", 0) + 1
+
+product_col = (
+    st.column_config.SelectboxColumn(options=options, required=True,
+                                     help="Διάλεξε από τη λίστα. Νέα προϊόντα προστίθενται στο πλαϊνό μενού.")
+    if options else st.column_config.TextColumn(required=True)
+)
 
 edited = st.data_editor(
-    st.session_state.rows, num_rows="dynamic", hide_index=True, use_container_width=True,
+    st.session_state.table_base, key=f"rows_v{st.session_state.table_ver}",
+    num_rows="dynamic", hide_index=True, use_container_width=True,
     column_config={
         "Παλέτα": st.column_config.NumberColumn(min_value=1, step=1, format="%d"),
-        "Προϊόν": st.column_config.TextColumn(help="Γράψε το όνομα του προϊόντος ελεύθερα", required=True),
+        "Προϊόν": product_col,
         "Ημ. παραγωγής": st.column_config.TextColumn(help="Πληκτρολόγησε ηη/μμ/εεεε, π.χ. 13/11/2026 (δέχεται και 13.11.2026 ή 13112026)", required=True),
         "Κιλά": st.column_config.NumberColumn(min_value=0.1),
         "Κιβώτια": st.column_config.NumberColumn(min_value=1, step=1, format="%d"),
     },
 )
+st.session_state.last_rows = edited
 
 # ---- Έλεγχος & δημιουργία ----
 df = edited.dropna(subset=["Παλέτα", "Προϊόν", "Ημ. παραγωγής", "Κιλά", "Κιβώτια"]).copy()
