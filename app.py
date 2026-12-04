@@ -39,7 +39,7 @@ edited = st.data_editor(
     st.session_state.rows, num_rows="dynamic", hide_index=True, use_container_width=True,
     column_config={
         "Παλέτα": st.column_config.NumberColumn(min_value=1, step=1, format="%d"),
-        "Προϊόν": st.column_config.SelectboxColumn(options=list(catalog), required=True),
+        "Προϊόν": st.column_config.TextColumn(help="Γράψε το όνομα του προϊόντος ελεύθερα", required=True),
         "Ημ. παραγωγής": st.column_config.TextColumn(help="Πληκτρολόγησε ηη/μμ/εεεε, π.χ. 13/11/2026 (δέχεται και 13.11.2026 ή 13112026)", required=True),
         "Κιλά": st.column_config.NumberColumn(min_value=0.1),
         "Κιβώτια": st.column_config.NumberColumn(min_value=1, step=1, format="%d"),
@@ -48,6 +48,11 @@ edited = st.data_editor(
 
 # ---- Έλεγχος & δημιουργία ----
 df = edited.dropna(subset=["Παλέτα", "Προϊόν", "Ημ. παραγωγής", "Κιλά", "Κιβώτια"]).copy()
+df["Προϊόν"] = df["Προϊόν"].astype(str).str.strip()
+df = df[df["Προϊόν"] != ""]
+n_ignored = len(edited.dropna(how="all")) - len(df)
+if n_ignored > 0:
+    st.info(f"{n_ignored} γραμμή/ές δεν είναι πλήρεις (λείπει κάποιο πεδίο) και δεν θα συμπεριληφθούν στο Word.")
 if df.empty:
     st.info("Πρόσθεσε τουλάχιστον μία γραμμή.")
     st.stop()
