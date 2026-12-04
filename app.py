@@ -4,7 +4,7 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
-from generator import build_docx, _pick_scale
+from generator import build_docx, parse_date, _pick_scale
 
 st.set_page_config(page_title="Σήμανση παλετών", page_icon="📦", layout="wide")
 st.title("📦 Σήμανση παλετών → Word")
@@ -13,6 +13,8 @@ st.title("📦 Σήμανση παλετών → Word")
 with st.sidebar:
     st.header("Ρυθμίσεις")
     customer = st.text_input("Επωνυμία στην επικεφαλίδα", "MA.GEO LTD")
+    date_fmt_label = st.selectbox("Μορφή ημερομηνίας στο Word", ["dd.mm.yyyy", "dd/mm/yyyy"])
+    date_fmt = "%d.%m.%Y" if "." in date_fmt_label else "%d/%m/%Y"
     st.caption("Προϊόντα: kg ανά κιβώτιο & διάρκεια ζωής (μήνες)")
     catalog_df = st.data_editor(
         pd.DataFrame({"Προϊόν": ["Grill Cheese Block"], "kg/κιβώτιο": [9.0], "Μήνες ζωής": [12]}),
@@ -28,7 +30,7 @@ if "rows" not in st.session_state:
     st.session_state.rows = pd.DataFrame({
         "Παλέτα": [1, 2, 2],
         "Προϊόν": ["Grill Cheese Block"] * 3,
-        "Ημ. παραγωγής": [date(2026, 11, 13), date(2026, 11, 13), date(2026, 11, 16)],
+        "Ημ. παραγωγής": ["13/11/2026", "13/11/2026", "16/11/2026"],
         "Κιβώτια": [72, 13, 68],
         "kg/κιβώτιο": [13.0, 13.0, 9.0],
     })
@@ -38,7 +40,7 @@ edited = st.data_editor(
     column_config={
         "Παλέτα": st.column_config.NumberColumn(min_value=1, step=1, format="%d"),
         "Προϊόν": st.column_config.SelectboxColumn(options=list(catalog), required=True),
-        "Ημ. παραγωγής": st.column_config.DateColumn(format="DD.MM.YYYY", required=True),
+        "Ημ. παραγωγής": st.column_config.TextColumn(help="Πληκτρολόγησε ηη/μμ/εεεε, π.χ. 13/11/2026 (δέχεται και 13.11.2026 ή 13112026)", required=True),
         "Κιβώτια": st.column_config.NumberColumn(min_value=1, step=1, format="%d"),
         "kg/κιβώτιο": st.column_config.NumberColumn(min_value=0.1, help="Άφησέ το κενό για την προεπιλογή του προϊόντος"),
     },
@@ -50,6 +52,19 @@ if df.empty:
     st.info("Πρόσθεσε τουλάχιστον μία γραμμή.")
     st.stop()
 
+# έλεγχος ημερομηνιών: ένα-ένα, με σαφές μήνυμα για τη γραμμή που έχει πρόβλημα
+parsed, bad = [], []
+for i, v in df["Ημ. παραγωγής"].items():
+    try:
+        parsed.append(parse_date(v))
+    except ValueError:
+        parsed.append(None)
+        bad.append(f"γραμμή {list(edited.index).index(i) + 1}: «{v}»")
+if bad:
+    st.error("Μη έγκυρη ημερομηνία (γράψε ηη/μμ/εεεε, π.χ. 13/11/2026) → " + " · ".join(bad))
+    st.stop()
+df["Ημ. παραγωγής"] = parsed
+
 pallets, summary = [], []
 for no, g in df.sort_values("Παλέτα", kind="stable").groupby("Παλέτα", sort=True):
     lots = []
@@ -58,7 +73,7 @@ for no, g in df.sort_values("Παλέτα", kind="stable").groupby("Παλέτα
         kgc = r["kg/κιβώτιο"] if pd.notna(r["kg/κιβώτιο"]) else (cat["kg/κιβώτιο"] if cat is not None else None)
         if kgc is None:
             st.error(f"Παλέτα {int(no)}: λείπουν τα kg/κιβώτιο για «{r['Προϊόν']}»."); st.stop()
-        lots.append(dict(product=r["Προϊόν"], prod=pd.to_datetime(r["Ημ. παραγωγής"]).date(),
+        lots.append(dict(product=r["Προϊόν"], prod=r["Ημ. παραγωγής"],
                          cartons=int(r["Κιβώτια"]), kg_per_carton=float(kgc),
                          shelf_life_months=int(cat["Μήνες ζωής"]) if cat is not None else 12))
     pallets.append(dict(lots=lots))
@@ -73,7 +88,7 @@ st.caption(f"Σύνολο: {sum(s['Κιβώτια'] for s in summary)} κιβώ�
            f"{sum(s['Καθαρό βάρος (kg)'] for s in summary):g} kg")
 
 if st.button("Δημιουργία Word", type="primary"):
-    data = build_docx(customer, pallets)
+    data = build_docx(customer, pallets, date_fmt)
     st.download_button("⬇️ Κατέβασμα .docx", data,
                        file_name=f"{customer.replace(' ', '_')}_{date.today():%Y_%m_%d}.docx",
                        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
