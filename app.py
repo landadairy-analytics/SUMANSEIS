@@ -5,37 +5,59 @@ import pandas as pd
 import streamlit as st
 
 from generator import build_docx, parse_date, _pick_scale
+import storage
 
 st.set_page_config(page_title="Σήμανση παλετών", page_icon="📦", layout="wide")
 st.title("📦 Σήμανση παλετών → Word")
 
-# ---- Κατάλογος προϊόντων (προεπιλεγμένη διάρκεια ζωής) ----
+# ---- Ρυθμίσεις & κατάλογος προϊόντων ----
+if "catalog_list" not in st.session_state:
+    st.session_state.catalog_list = storage.load_catalog()
+
 with st.sidebar:
     st.header("Ρυθμίσεις")
     customer = st.text_input("Επωνυμία στην επικεφαλίδα", "MA.GEO LTD")
     date_fmt_label = st.selectbox("Μορφή ημερομηνίας στο Word", ["dd.mm.yyyy", "dd/mm/yyyy"])
     date_fmt = "%d.%m.%Y" if "." in date_fmt_label else "%d/%m/%Y"
-    st.caption("Προϊόντα & διάρκεια ζωής (μήνες)")
-    catalog_df = st.data_editor(
-        pd.DataFrame({"Προϊόν": ["Grill Cheese Block"], "Μήνες ζωής": [12]}),
-        num_rows="dynamic", hide_index=True, key="catalog",
-    ).dropna(subset=["Προϊόν"])
-    catalog = {str(r["Προϊόν"]).strip(): r for _, r in catalog_df.iterrows() if str(r["Προϊόν"]).strip()}
+
+    st.subheader("Προϊόντα")
+    st.dataframe(pd.DataFrame(st.session_state.catalog_list), hide_index=True, use_container_width=True)
+    with st.form("add_product", clear_on_submit=True):
+        new_name = st.text_input("Νέο προϊόν")
+        new_months = st.number_input("Μήνες ζωής", min_value=1, max_value=120, value=12, step=1)
+        if st.form_submit_button("➕ Προσθήκη"):
+            name = new_name.strip()
+            if not name:
+                st.warning("Γράψε όνομα προϊόντος.")
+            elif name in [c["Προϊόν"] for c in st.session_state.catalog_list]:
+                st.warning("Το προϊόν υπάρχει ήδη.")
+            else:
+                st.session_state.catalog_list.append({"Προϊόν": name, "Μήνες ζωής": int(new_months)})
+                storage.save_catalog(st.session_state.catalog_list)
+                st.success(f"Προστέθηκε: {name}")
+    with st.expander("Διαγραφή προϊόντων"):
+        to_del = st.multiselect("Διάλεξε προϊόντα", [c["Προϊόν"] for c in st.session_state.catalog_list])
+        if st.button("Διαγραφή") and to_del:
+            st.session_state.catalog_list = [c for c in st.session_state.catalog_list if c["Προϊόν"] not in to_del]
+            storage.save_catalog(st.session_state.catalog_list)
+            st.rerun()
+
+    st.divider()
+    if st.button("🗑️ Νέα εργασία (καθαρισμός πίνακα)"):
+        storage.clear_rows()
+        st.session_state.last_rows = storage.empty_rows()
+        st.session_state.options_sig = None      # αναγκάζει νέο πίνακα με τα (κενά) δεδομένα
+
+catalog = {c["Προϊόν"]: c for c in st.session_state.catalog_list}
 
 st.markdown("Συμπλήρωσε **μία γραμμή ανά LOT**. Ο αριθμός παλέτας ομαδοποιεί τα LOT της ίδιας παλέτας. "
             "Μπορείς να κάνεις επικόλληση (copy/paste) απευθείας από Excel.")
 
 # ---- Πίνακας εισαγωγής ----
-DEFAULT_ROWS = pd.DataFrame({
-    "Παλέτα": [1, 2, 2],
-    "Προϊόν": ["Grill Cheese Block"] * 3,
-    "Ημ. παραγωγής": ["13/11/2026", "13/11/2026", "16/11/2026"],
-    "Κιλά": [936.0, 169.0, 740.0],
-    "Κιβώτια": [72, 13, 68],
-})
-
 # Τρέχουσα κατάσταση του πίνακα (όπως ήταν στο τελευταίο refresh, με όλες τις αλλαγές σου)
-current = st.session_state.get("last_rows", DEFAULT_ROWS)
+if "last_rows" not in st.session_state:
+    st.session_state.last_rows = storage.load_rows()      # αυτόματη ανάκτηση από τον δίσκο
+current = st.session_state.last_rows
 used = [str(p).strip() for p in current["Προϊόν"].dropna() if str(p).strip()]
 # Λίστα επιλογών = κατάλογος + ό,τι ήδη χρησιμοποιείται στον πίνακα (ώστε να μη «χαλάσει» καμία γραμμή)
 options = list(dict.fromkeys(list(catalog) + used))
@@ -65,6 +87,7 @@ edited = st.data_editor(
     },
 )
 st.session_state.last_rows = edited
+storage.save_rows(edited)                                  # αυτόματη αποθήκευση σε κάθε αλλαγή
 
 # ---- Έλεγχος & δημιουργία ----
 df = edited.dropna(subset=["Παλέτα", "Προϊόν", "Ημ. παραγωγής", "Κιλά", "Κιβώτια"]).copy()
