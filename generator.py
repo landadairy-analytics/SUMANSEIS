@@ -1,5 +1,6 @@
 """Δημιουργία Word με σήμανση παλετών: 1 παλέτα = 1 σελίδα, με αυτόματη προσαρμογή μεγέθους."""
-from datetime import date
+import re
+from datetime import date, datetime
 from io import BytesIO
 
 from docx import Document
@@ -21,6 +22,29 @@ def add_months(d: date, months: int) -> date:
         return date(y, m, d.day)
     except ValueError:          # π.χ. 29/02 -> 28/02
         return date(y, m, 28)
+
+
+DATE_FMT = "%d.%m.%Y"   # μορφή ημερομηνίας μέσα στο Word (αλλάζει από την εφαρμογή)
+
+
+def parse_date(text) -> date:
+    """Δέχεται 13/11/2026, 13.11.2026, 13-11-2026, 13 11 2026, 13112026, 13/11/26.
+    Πάντα ημέρα/μήνας/έτος. Πετάει ValueError αν δεν είναι έγκυρη ημερομηνία."""
+    if isinstance(text, (date, datetime)):
+        return text.date() if isinstance(text, datetime) else text
+    t = str(text).strip()
+    if re.fullmatch(r"\d{8}", t):
+        t = f"{t[:2]}/{t[2:4]}/{t[4:]}"
+    elif re.fullmatch(r"\d{6}", t):
+        t = f"{t[:2]}/{t[2:4]}/{t[4:]}"
+    t = re.sub(r"[.\-\s]+", "/", t)
+    parts = t.split("/")
+    if len(parts) != 3 or not all(p.isdigit() for p in parts):
+        raise ValueError(t)
+    d, m, y = (int(p) for p in parts)
+    if y < 100:
+        y += 2000
+    return date(y, m, d)          # ValueError για π.χ. 31/02/2026
 
 
 def lot_number(d: date) -> str:
@@ -118,8 +142,8 @@ def _full_layout(doc, pallet_no, customer, lots, total, s):
         _cell(t.rows[1].cells[0], ["1."], fs)
         _cell(t.rows[1].cells[1], [
             lot["product"],
-            f"Production Date: {lot['prod'].strftime('%d.%m.%Y')}",
-            f"Expiry Date: {lot['exp'].strftime('%d.%m.%Y')}",
+            f"Production Date: {lot['prod'].strftime(DATE_FMT)}",
+            f"Expiry Date: {lot['exp'].strftime(DATE_FMT)}",
             f"Lot. No. {lot['lot']}",
         ], fs)
         _cell(t.rows[1].cells[2], ["kg"], fs, WD_ALIGN_PARAGRAPH.CENTER)
@@ -146,8 +170,8 @@ def _compact_layout(doc, pallet_no, customer, lots, total):
     for i, h in enumerate(cols):
         _cell(t.rows[0].cells[i], [h], fs, WD_ALIGN_PARAGRAPH.CENTER)
     for r, lot in enumerate(lots, start=1):
-        vals = [f"{r}.", lot["product"], lot["prod"].strftime("%d.%m.%Y"),
-                lot["exp"].strftime("%d.%m.%Y"), lot["lot"], fmt_num(lot["kg"]), str(lot["cartons"])]
+        vals = [f"{r}.", lot["product"], lot["prod"].strftime(DATE_FMT),
+                lot["exp"].strftime(DATE_FMT), lot["lot"], fmt_num(lot["kg"]), str(lot["cartons"])]
         for i, v in enumerate(vals):
             _cell(t.rows[r].cells[i], [v], fs, None if i == 1 else WD_ALIGN_PARAGRAPH.CENTER)
     _widths(t, [1.0, 6.0, 2.4, 2.4, 2.6, 1.8, 1.8])
@@ -155,12 +179,14 @@ def _compact_layout(doc, pallet_no, customer, lots, total):
     _para(doc, f"TOTAL  NET WEIGHT : {fmt_num(total)} kg", 20, True, WD_ALIGN_PARAGRAPH.CENTER)
 
 
-def build_docx(customer: str, pallets: list) -> bytes:
+def build_docx(customer: str, pallets: list, date_fmt: str = "%d.%m.%Y") -> bytes:
     """
     pallets: [ {"lots": [ {"product": str, "prod": date, "cartons": int, "kg_per_carton": float,
                            "shelf_life_months": int (προαιρετικό, default 12)} ]} ]
     Επιστρέφει τα bytes του .docx
     """
+    global DATE_FMT
+    DATE_FMT = date_fmt
     doc = Document()
     sec = doc.sections[0]
     sec.page_width, sec.page_height = Cm(21.0), Cm(29.7)
