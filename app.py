@@ -9,15 +9,15 @@ from generator import build_docx, parse_date, _pick_scale
 st.set_page_config(page_title="Σήμανση παλετών", page_icon="📦", layout="wide")
 st.title("📦 Σήμανση παλετών → Word")
 
-# ---- Κατάλογος προϊόντων (προεπιλεγμένα kg/κιβώτιο και διάρκεια ζωής) ----
+# ---- Κατάλογος προϊόντων (προεπιλεγμένη διάρκεια ζωής) ----
 with st.sidebar:
     st.header("Ρυθμίσεις")
     customer = st.text_input("Επωνυμία στην επικεφαλίδα", "MA.GEO LTD")
     date_fmt_label = st.selectbox("Μορφή ημερομηνίας στο Word", ["dd.mm.yyyy", "dd/mm/yyyy"])
     date_fmt = "%d.%m.%Y" if "." in date_fmt_label else "%d/%m/%Y"
-    st.caption("Προϊόντα: kg ανά κιβώτιο & διάρκεια ζωής (μήνες)")
+    st.caption("Προϊόντα & διάρκεια ζωής (μήνες)")
     catalog_df = st.data_editor(
-        pd.DataFrame({"Προϊόν": ["Grill Cheese Block"], "kg/κιβώτιο": [9.0], "Μήνες ζωής": [12]}),
+        pd.DataFrame({"Προϊόν": ["Grill Cheese Block"], "Μήνες ζωής": [12]}),
         num_rows="dynamic", hide_index=True, key="catalog",
     ).dropna(subset=["Προϊόν"])
     catalog = {r["Προϊόν"]: r for _, r in catalog_df.iterrows()}
@@ -31,8 +31,8 @@ if "rows" not in st.session_state:
         "Παλέτα": [1, 2, 2],
         "Προϊόν": ["Grill Cheese Block"] * 3,
         "Ημ. παραγωγής": ["13/11/2026", "13/11/2026", "16/11/2026"],
+        "Κιλά": [936.0, 169.0, 740.0],
         "Κιβώτια": [72, 13, 68],
-        "kg/κιβώτιο": [13.0, 13.0, 9.0],
     })
 
 edited = st.data_editor(
@@ -41,13 +41,13 @@ edited = st.data_editor(
         "Παλέτα": st.column_config.NumberColumn(min_value=1, step=1, format="%d"),
         "Προϊόν": st.column_config.SelectboxColumn(options=list(catalog), required=True),
         "Ημ. παραγωγής": st.column_config.TextColumn(help="Πληκτρολόγησε ηη/μμ/εεεε, π.χ. 13/11/2026 (δέχεται και 13.11.2026 ή 13112026)", required=True),
+        "Κιλά": st.column_config.NumberColumn(min_value=0.1),
         "Κιβώτια": st.column_config.NumberColumn(min_value=1, step=1, format="%d"),
-        "kg/κιβώτιο": st.column_config.NumberColumn(min_value=0.1, help="Άφησέ το κενό για την προεπιλογή του προϊόντος"),
     },
 )
 
 # ---- Έλεγχος & δημιουργία ----
-df = edited.dropna(subset=["Παλέτα", "Προϊόν", "Ημ. παραγωγής", "Κιβώτια"]).copy()
+df = edited.dropna(subset=["Παλέτα", "Προϊόν", "Ημ. παραγωγής", "Κιλά", "Κιβώτια"]).copy()
 if df.empty:
     st.info("Πρόσθεσε τουλάχιστον μία γραμμή.")
     st.stop()
@@ -65,22 +65,33 @@ if bad:
     st.stop()
 df["Ημ. παραγωγής"] = parsed
 
-pallets, summary = [], []
+pallets, summary, warnings = [], [], []
 for no, g in df.sort_values("Παλέτα", kind="stable").groupby("Παλέτα", sort=True):
-    lots = []
+    merged = {}   # (προϊόν, ημερομηνία) -> LOT. Ίδια ημερομηνία στην ίδια παλέτα = ίδιο LOT, άρα αθροίζεται
     for _, r in g.iterrows():
+        key = (r["Προϊόν"], r["Ημ. παραγωγής"])
+        if key in merged:
+            m = merged[key]
+            warnings.append(
+                f"Παλέτα {int(no)}: η ημερομηνία {r['Ημ. παραγωγής']:%d/%m/%Y} ({r['Προϊόν']}) υπάρχει "
+                f"περισσότερες από μία φορές. Αθροίστηκαν: {m['kg']:g} + {float(r['Κιλά']):g} kg, "
+                f"{m['cartons']} + {int(r['Κιβώτια'])} κιβώτια.")
+            m["kg"] += float(r["Κιλά"])
+            m["cartons"] += int(r["Κιβώτια"])
+            continue
         cat = catalog.get(r["Προϊόν"])
-        kgc = r["kg/κιβώτιο"] if pd.notna(r["kg/κιβώτιο"]) else (cat["kg/κιβώτιο"] if cat is not None else None)
-        if kgc is None:
-            st.error(f"Παλέτα {int(no)}: λείπουν τα kg/κιβώτιο για «{r['Προϊόν']}»."); st.stop()
-        lots.append(dict(product=r["Προϊόν"], prod=r["Ημ. παραγωγής"],
-                         cartons=int(r["Κιβώτια"]), kg_per_carton=float(kgc),
-                         shelf_life_months=int(cat["Μήνες ζωής"]) if cat is not None else 12))
+        merged[key] = dict(product=r["Προϊόν"], prod=r["Ημ. παραγωγής"],
+                           cartons=int(r["Κιβώτια"]), kg=float(r["Κιλά"]),
+                           shelf_life_months=int(cat["Μήνες ζωής"]) if cat is not None else 12)
+    lots = list(merged.values())
     pallets.append(dict(lots=lots))
-    kg = sum(l["cartons"] * l["kg_per_carton"] for l in lots)
+    kg = sum(l["kg"] for l in lots)
     summary.append({"Παλέτα": int(no), "LOT": len(lots), "Κιβώτια": sum(l["cartons"] for l in lots),
                     "Καθαρό βάρος (kg)": round(kg, 2),
                     "Διάταξη": "κανονική/σμικρυμένη" if _pick_scale(len(lots)) else "συμπαγής πίνακας"})
+
+for w in warnings:
+    st.warning("⚠️ " + w)
 
 st.subheader("Σύνοψη")
 st.dataframe(pd.DataFrame(summary), hide_index=True, use_container_width=True)
