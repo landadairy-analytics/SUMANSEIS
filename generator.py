@@ -181,7 +181,7 @@ def _compact_layout(doc, pallet_no, customer, lots, total):
 
 def build_docx(customer: str, pallets: list, date_fmt: str = "%d.%m.%Y") -> bytes:
     """
-    pallets: [ {"lots": [ {"product": str, "prod": date, "cartons": int, "kg_per_carton": float,
+    pallets: [ {"lots": [ {"product": str, "prod": date, "cartons": int, "kg": float,
                            "shelf_life_months": int (προαιρετικό, default 12)} ]} ]
     Επιστρέφει τα bytes του .docx
     """
@@ -196,12 +196,12 @@ def build_docx(customer: str, pallets: list, date_fmt: str = "%d.%m.%Y") -> byte
     for idx, pal in enumerate(pallets, start=1):
         lots = []
         for l in pal["lots"]:
-            kg = l["cartons"] * l["kg_per_carton"]
+            kg = float(l["kg"])
             lots.append({
                 "product": l["product"], "prod": l["prod"],
                 "exp": add_months(l["prod"], l.get("shelf_life_months", 12)),
                 "lot": lot_number(l["prod"]), "cartons": l["cartons"],
-                "kg": int(kg) if float(kg).is_integer() else round(kg, 2),
+                "kg": int(kg) if kg.is_integer() else round(kg, 2),
             })
         total = sum(l["kg"] for l in lots)
         n_before = len(doc.element.body) - 1      # χωρίς το sectPr
