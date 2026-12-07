@@ -23,18 +23,26 @@ with st.sidebar:
     st.subheader("Προϊόντα")
     st.dataframe(pd.DataFrame(st.session_state.catalog_list), hide_index=True, use_container_width=True)
     with st.form("add_product", clear_on_submit=True):
-        new_name = st.text_input("Νέο προϊόν")
-        new_months = st.number_input("Μήνες ζωής", min_value=1, max_value=120, value=12, step=1)
+        new_text = st.text_area(
+            "Νέα προϊόντα (ένα ανά γραμμή)", height=140,
+            help="Μπορείς να επικολλήσεις πολλά μαζί, ακόμα και από Excel.")
         if st.form_submit_button("➕ Προσθήκη"):
-            name = new_name.strip()
-            if not name:
-                st.warning("Γράψε όνομα προϊόντος.")
-            elif name in [c["Προϊόν"] for c in st.session_state.catalog_list]:
-                st.warning("Το προϊόν υπάρχει ήδη.")
-            else:
-                st.session_state.catalog_list.append({"Προϊόν": name, "Μήνες ζωής": int(new_months)})
+            existing = {c["Προϊόν"].casefold() for c in st.session_state.catalog_list}
+            added, skipped = [], []
+            for item in storage.parse_products(new_text):
+                if item["Προϊόν"].casefold() in existing:
+                    skipped.append(item["Προϊόν"])
+                else:
+                    st.session_state.catalog_list.append(item)
+                    existing.add(item["Προϊόν"].casefold())
+                    added.append(item["Προϊόν"])
+            if added:
                 storage.save_catalog(st.session_state.catalog_list)
-                st.success(f"Προστέθηκε: {name}")
+                st.success(f"Προστέθηκαν {len(added)}: " + ", ".join(added))
+            if skipped:
+                st.warning("Υπήρχαν ήδη: " + ", ".join(skipped))
+            if not added and not skipped:
+                st.warning("Γράψε τουλάχιστον ένα προϊόν.")
     with st.expander("Διαγραφή προϊόντων"):
         to_del = st.multiselect("Διάλεξε προϊόντα", [c["Προϊόν"] for c in st.session_state.catalog_list])
         if st.button("Διαγραφή") and to_del:
@@ -127,10 +135,8 @@ for no, g in df.sort_values("Παλέτα", kind="stable").groupby("Παλέτα
             m["kg"] += float(r["Κιλά"])
             m["cartons"] += int(r["Κιβώτια"])
             continue
-        cat = catalog.get(r["Προϊόν"])
         merged[key] = dict(product=r["Προϊόν"], prod=r["Ημ. παραγωγής"],
-                           cartons=int(r["Κιβώτια"]), kg=float(r["Κιλά"]),
-                           shelf_life_months=int(cat["Μήνες ζωής"]) if cat is not None else 12)
+                           cartons=int(r["Κιβώτια"]), kg=float(r["Κιλά"]))   # λήξη = παραγωγή + 12 μήνες
     lots = list(merged.values())
     pallets.append(dict(lots=lots))
     kg = sum(l["kg"] for l in lots)
