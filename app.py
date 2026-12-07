@@ -17,8 +17,6 @@ if "catalog_list" not in st.session_state:
 with st.sidebar:
     st.header("Ρυθμίσεις")
     customer = st.text_input("Επωνυμία στην επικεφαλίδα", "MA.GEO LTD")
-    date_fmt_label = st.selectbox("Μορφή ημερομηνίας στο Word", ["dd.mm.yyyy", "dd/mm/yyyy"])
-    date_fmt = "%d.%m.%Y" if "." in date_fmt_label else "%d/%m/%Y"
 
     st.subheader("Προϊόντα")
     st.dataframe(pd.DataFrame(st.session_state.catalog_list), hide_index=True, use_container_width=True)
@@ -153,7 +151,7 @@ st.caption(f"Σύνολο: {sum(s['Κιβώτια'] for s in summary)} κιβώ�
            f"{sum(s['Καθαρό βάρος (kg)'] for s in summary):g} kg")
 
 if st.button("Δημιουργία Word", type="primary"):
-    data = build_docx(customer, pallets, date_fmt)
+    data = build_docx(customer, pallets)
     st.download_button("⬇️ Κατέβασμα .docx", data,
                        file_name=f"{customer.replace(' ', '_')}_{date.today():%Y_%m_%d}.docx",
                        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
