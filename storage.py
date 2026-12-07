@@ -12,7 +12,7 @@ COLS = ["Παλέτα", "Προϊόν", "Ημ. παραγωγής", "Κιλά", 
 
 DEFAULT_ROWS = pd.DataFrame({
     "Παλέτα": [1, 2, 2],
-    "Προϊόν": ["Grill Cheese Block"] * 3,
+    "Προϊόν": ["GRILL CHEESE BLOCK"] * 3,
     "Ημ. παραγωγής": ["13/11/2026", "13/11/2026", "16/11/2026"],
     "Κιλά": [936.0, 169.0, 740.0],
     "Κιβώτια": [72, 13, 68],
@@ -57,10 +57,13 @@ def load_catalog() -> list:
         if CATALOG_FILE.exists():
             data = json.loads(CATALOG_FILE.read_text(encoding="utf-8"))
             if isinstance(data, list) and data:
-                return [{"Προϊόν": str(d["Προϊόν"]).strip(), "Μήνες ζωής": int(d["Μήνες ζωής"])} for d in data]
+                names = [(d["Προϊόν"] if isinstance(d, dict) else d) for d in data]   # δέχεται και παλιά μορφή
+                names = [str(n).strip() for n in names if str(n).strip()]
+                if names:
+                    return [{"Προϊόν": n} for n in names]
     except Exception:
         pass
-    return [{"Προϊόν": "Grill Cheese Block", "Μήνες ζωής": 12}]
+    return [{"Προϊόν": "GRILL CHEESE BLOCK"}]
 
 
 def save_catalog(items: list) -> None:
@@ -68,3 +71,14 @@ def save_catalog(items: list) -> None:
         CATALOG_FILE.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
     except Exception:
         pass
+
+
+def parse_products(text: str) -> list:
+    """Μία γραμμή = ένα προϊόν. Ό,τι υπάρχει μετά από ; ή TAB αγνοείται (π.χ. παλιά στήλη με μήνες)."""
+    import re
+    out = []
+    for line in str(text).splitlines():
+        name = re.split(r"[;\t]", line)[0].strip()
+        if name:
+            out.append({"Προϊόν": name})
+    return out
