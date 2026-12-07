@@ -4,7 +4,7 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
-from generator import build_docx, parse_date, use_full_layout
+from generator import build_docx, parse_date, layout_for
 import storage
 
 st.set_page_config(page_title="Σήμανση παλετών", page_icon="📦", layout="wide")
@@ -140,7 +140,8 @@ for no, g in df.sort_values("Παλέτα", kind="stable").groupby("Παλέτα
     kg = sum(l["kg"] for l in lots)
     summary.append({"Παλέτα": int(no), "LOT": len(lots), "Κιβώτια": sum(l["cartons"] for l in lots),
                     "Καθαρό βάρος (kg)": round(kg, 2),
-                    "Διάταξη": "κανονική/σμικρυμένη" if use_full_layout(lots) else "συμπαγής πίνακας"})
+                    "Γράμματα πίνακα": (f"{layout_for(lots)['font_pt']:g} pt" if layout_for(lots)["fits"]
+                                        else f"{layout_for(lots)['font_pt']:g} pt (πάνω από 1 σελίδα)")})
 
 for w in warnings:
     st.warning("⚠️ " + w)
