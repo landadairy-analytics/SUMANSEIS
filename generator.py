@@ -11,8 +11,11 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Pt
 
 FONT = "Aptos"
-PAGE_USABLE_PT = 680          # A4 με περιθώρια 1.27cm, με περιθώριο ασφαλείας
+PAGE_USABLE_PT = 670          # χρήσιμο ύψος A4 (με περιθώριο ασφαλείας για Word)
+MAX_SCALE = 1.8               # όταν υπάρχουν λίγα LOT, τα γράμματα του πίνακα φτάνουν έως 10pt x 1.8 = 18pt
+HEAD_CAP = 1.25               # οι μεγάλοι τίτλοι δεν μεγαλώνουν πάνω από αυτό
 FULL_MODE_MIN_SCALE = 0.8     # κάτω από ~8pt περνάμε σε συμπαγή πίνακα (1 γραμμή/LOT)
+LINE_SP = 1.15                # διάστιχο μέσα στα κελιά
 
 
 def add_months(d: date, months: int) -> date:
@@ -64,11 +67,12 @@ def _run(p, text, size, bold=True):
     return r
 
 
-def _para(container, text="", size=10, bold=True, align=None, after=0):
+def _para(container, text="", size=10, bold=True, align=None, after=0, line_sp=1.0):
     p = container.add_paragraph()
     pf = p.paragraph_format
-    pf.space_before = pf.space_after = Pt(after)
-    pf.line_spacing = 1.0
+    pf.space_before = Pt(0)
+    pf.space_after = Pt(after)
+    pf.line_spacing = line_sp
     if align:
         p.alignment = align
     if text:
@@ -76,11 +80,24 @@ def _para(container, text="", size=10, bold=True, align=None, after=0):
     return p
 
 
-def _cell(cell, lines, size, align=None):
-    """lines: λίστα από strings (κάθε string = νέα γραμμή στο ίδιο κελί)."""
+def _cell(cell, lines, size, align=None, line_sp=None, gap=0.3):
+    """lines: λίστα από strings (κάθε string = νέα γραμμή στο ίδιο κελί), με κενό ανάμεσα στις γραμμές."""
     cell.paragraphs[0]._element.getparent().remove(cell.paragraphs[0]._element)
-    for ln in lines or [""]:
-        _para(cell, ln, size, True, align)
+    last = len(lines or [""]) - 1
+    for k, ln in enumerate(lines or [""]):
+        _para(cell, ln, size, True, align, after=(gap * size if k < last else 0), line_sp=line_sp or LINE_SP)
+
+
+def _cell_margins(table, pad_pt):
+    """Εσωτερικό περιθώριο πάνω/κάτω σε κάθε κελί (αναπνοή)."""
+    tblPr = table._tbl.tblPr
+    mar = OxmlElement("w:tblCellMar")
+    for edge, val in (("top", pad_pt), ("left", 6), ("bottom", pad_pt), ("right", 6)):
+        e = OxmlElement(f"w:{edge}")
+        e.set(qn("w:w"), str(int(val * 20)))
+        e.set(qn("w:type"), "dxa")
+        mar.append(e)
+    tblPr.append(mar)
 
 
 def _borders(table):
@@ -108,35 +125,58 @@ def _widths(table, widths_cm):
             c.width = Cm(w)
 
 
-def _estimate_height(n_lots: int, s: float) -> float:
-    """Εκτίμηση ύψους σελίδας (pt) για κλίμακα s στη «πλήρη» διάταξη."""
-    title = 2 * 36 * s * 1.3 + 30 * s
-    total = 30 * s * 1.3 + 30 * s
-    lot = 6 * 10 * s * 1.6 + 8 * s + 12 * s   # 6 γραμμές + gap (βαθμονομημένο με δοκιμές)
-    return title + total + n_lots * lot
+COLS_CM = [2.4, 9.3, 3.4, 3.0]                       # πλάτη στηλών του πίνακα LOT
+COLS_PT = [c * 28.35 for c in COLS_CM]
 
 
-def _pick_scale(n_lots: int):
-    s = 1.0
-    while s >= FULL_MODE_MIN_SCALE:
-        if _estimate_height(n_lots, s) <= PAGE_USABLE_PT:
-            return s
+def _wrap_lines(text: str, fs: float, width_pt: float) -> int:
+    """Εκτίμηση πόσες γραμμές πιάνει ένα κείμενο σε κελί (συντηρητική)."""
+    import math
+    return max(1, math.ceil(len(str(text)) * fs * 0.62 / max(width_pt - 12, 1)))
+
+
+def _full_height(lots: list, s: float) -> float:
+    """Εκτίμηση ύψους σελίδας (pt) για κλίμακα s στη «πλήρη» διάταξη (βαθμονομημένη με δοκιμές)."""
+    hs = min(s, HEAD_CAP)
+    fs = 10 * s
+    line = fs * 1.25 * LINE_SP
+    h = 160 * hs + 30                                    # τίτλος + σύνολο
+    for lot in lots:
+        texts = [lot["product"], "Production Date: 00.00.0000", "Expiry Date: 00.00.0000", "Lot. No. 00000000"]
+        prod_lines = sum(_wrap_lines(t, fs, COLS_PT[1]) for t in texts)
+        head_lines = _wrap_lines("Nr. Crt", fs, COLS_PT[0])
+        cart_lines = _wrap_lines("cartons", fs, COLS_PT[2])
+        lines = head_lines + prod_lines + cart_lines
+        h += lines * line + 3 * 0.3 * fs + 3 * 2 * 0.3 * fs + fs * 1.25 + 0.8 * fs   # + κενά κελιών + padding + κενό μεταξύ πινάκων
+    return h
+
+
+def _pick_scale(lots):
+    """Μεγαλύτερη κλίμακα που χωράει σε 1 σελίδα. None => πολλά LOT, πάμε σε συμπαγή πίνακα."""
+    if isinstance(lots, int):                            # συμβατότητα: μόνο πλήθος
+        lots = [{"product": "GRILL CHEESE 200g"}] * lots
+    s = MAX_SCALE
+    while s >= FULL_MODE_MIN_SCALE - 1e-9:
+        if _full_height(lots, s) <= PAGE_USABLE_PT:
+            return round(s, 3)
         s = round(s - 0.025, 3)
     return None
 
 
-def _header(doc, pallet_no, customer, scale, title_pt):
-    _para(doc, f"PALLET  Νο {pallet_no}", title_pt * scale, True, WD_ALIGN_PARAGRAPH.CENTER, after=4)
-    _para(doc, customer, title_pt * scale, True, WD_ALIGN_PARAGRAPH.CENTER, after=int(30 * scale))
+def _header(doc, pallet_no, customer, hs, title_pt=36):
+    _para(doc, f"PALLET  Νο {pallet_no}", title_pt * hs, True, WD_ALIGN_PARAGRAPH.CENTER, after=4)
+    _para(doc, customer, title_pt * hs, True, WD_ALIGN_PARAGRAPH.CENTER, after=int(30 * hs))
 
 
 def _full_layout(doc, pallet_no, customer, lots, total, s):
-    _header(doc, pallet_no, customer, s, 36)
+    hs = min(s, HEAD_CAP)
+    _header(doc, pallet_no, customer, hs)
     fs = 10 * s
     for lot in lots:
         t = doc.add_table(rows=3, cols=4)
         t.alignment = WD_TABLE_ALIGNMENT.CENTER
         _borders(t)
+        _cell_margins(t, 0.3 * fs)
         for i, h in enumerate(["Nr. Crt", "Product", "U.M.", "BLOCK"]):
             _cell(t.rows[0].cells[i], [h], fs, WD_ALIGN_PARAGRAPH.CENTER if i >= 2 else None)
         _cell(t.rows[1].cells[0], ["1."], fs)
@@ -152,31 +192,66 @@ def _full_layout(doc, pallet_no, customer, lots, total, s):
         _cell(t.rows[2].cells[1], [""], fs)
         _cell(t.rows[2].cells[2], ["cartons"], fs, WD_ALIGN_PARAGRAPH.CENTER)
         _cell(t.rows[2].cells[3], [str(lot["cartons"])], fs, WD_ALIGN_PARAGRAPH.CENTER)
-        _widths(t, [1.7, 11.0, 2.6, 3.0])
-        _para(doc, "", fs, after=int(8 * s))
-    _para(doc, "", 10, after=int(20 * s))
-    _para(doc, f"TOTAL  NET WEIGHT : {fmt_num(total)} kg", 30 * s, True, WD_ALIGN_PARAGRAPH.CENTER)
+        _widths(t, COLS_CM)
+        _para(doc, "", fs, after=0.8 * fs)
+    _para(doc, "", 10, after=int(20 * hs))
+    _para(doc, f"TOTAL  NET WEIGHT : {fmt_num(total)} kg", 30 * hs, True, WD_ALIGN_PARAGRAPH.CENTER)
+
+
+CCOLS_CM = [1.2, 4.2, 3.0, 3.0, 2.9, 1.7, 2.4]        # πλάτη στηλών συμπαγούς πίνακα
+CCOLS_PT = [c * 28.35 for c in CCOLS_CM]
+
+
+def _compact_height(lots: list, fs: float) -> float:
+    pad = 0.2 * fs
+    def row(texts):
+        lines = max(_wrap_lines(t, fs, w) for t, w in zip(texts, CCOLS_PT))
+        return lines * fs * 1.25 + 2 * pad
+    h = 170 + row(["Nr.", "Product", "Production", "Expiry", "Lot. No.", "kg", "cartons"])
+    for k, lot in enumerate(lots, start=1):
+        h += row([f"{k}.", lot["product"], "00.00.0000", "00.00.0000", "00000000", "0000", "000"])
+    return h
+
+
+def _compact_fs(lots: list) -> float:
+    """Μέγεθος γραμμάτων στον συμπαγή πίνακα: το μεγαλύτερο που χωράει σε 1 σελίδα
+    και στο οποίο οι στήλες ημερομηνιών/αριθμών δεν σπάνε σε δύο γραμμές."""
+    short = [("Nr.", 0), ("Production", 2), ("00.00.0000", 2), ("00.00.0000", 3),
+             ("00000000", 4), ("Lot. No.", 4), ("0000", 5), ("cartons", 6)]
+    for fs in (11, 10.5, 10, 9.5, 9, 8.5, 8, 7.5, 7, 6.5, 6):
+        no_break = all(_wrap_lines(t, fs, CCOLS_PT[c]) == 1 for t, c in short)
+        if no_break and _compact_height(lots, fs) <= PAGE_USABLE_PT:
+            return fs
+    return 6
 
 
 def _compact_layout(doc, pallet_no, customer, lots, total):
     """Για πολλά LOT: ένας πίνακας, 1 γραμμή ανά LOT."""
-    n = len(lots)
-    fs = 9 if n <= 20 else (8 if n <= 26 else 7)
-    _header(doc, pallet_no, customer, 0.6, 36)
+    fs = _compact_fs(lots)
+    _header(doc, pallet_no, customer, 0.6)
     cols = ["Nr.", "Product", "Production", "Expiry", "Lot. No.", "kg", "cartons"]
-    t = doc.add_table(rows=1 + n, cols=len(cols))
+    t = doc.add_table(rows=1 + len(lots), cols=len(cols))
     t.alignment = WD_TABLE_ALIGNMENT.CENTER
     _borders(t)
+    _cell_margins(t, 0.2 * fs)
     for i, h in enumerate(cols):
-        _cell(t.rows[0].cells[i], [h], fs, WD_ALIGN_PARAGRAPH.CENTER)
+        _cell(t.rows[0].cells[i], [h], fs, WD_ALIGN_PARAGRAPH.CENTER, line_sp=1.0)
     for r, lot in enumerate(lots, start=1):
         vals = [f"{r}.", lot["product"], lot["prod"].strftime(DATE_FMT),
                 lot["exp"].strftime(DATE_FMT), lot["lot"], fmt_num(lot["kg"]), str(lot["cartons"])]
         for i, v in enumerate(vals):
-            _cell(t.rows[r].cells[i], [v], fs, None if i == 1 else WD_ALIGN_PARAGRAPH.CENTER)
-    _widths(t, [1.0, 6.0, 2.4, 2.4, 2.6, 1.8, 1.8])
+            _cell(t.rows[r].cells[i], [v], fs, None if i == 1 else WD_ALIGN_PARAGRAPH.CENTER, line_sp=1.0)
+    _widths(t, CCOLS_CM)
     _para(doc, "", 10, after=8)
     _para(doc, f"TOTAL  NET WEIGHT : {fmt_num(total)} kg", 20, True, WD_ALIGN_PARAGRAPH.CENTER)
+
+
+def use_full_layout(lots: list):
+    """Επιστρέφει την κλίμακα της «πλήρους» διάταξης, ή None αν ο συμπαγής πίνακας δίνει μεγαλύτερα γράμματα."""
+    s = _pick_scale(lots)
+    if s is None or 10 * s < _compact_fs(lots):
+        return None
+    return s
 
 
 def build_docx(customer: str, pallets: list, date_fmt: str = "%d.%m.%Y") -> bytes:
@@ -205,7 +280,7 @@ def build_docx(customer: str, pallets: list, date_fmt: str = "%d.%m.%Y") -> byte
             })
         total = sum(l["kg"] for l in lots)
         n_before = len(doc.element.body) - 1      # χωρίς το sectPr
-        s = _pick_scale(len(lots))
+        s = use_full_layout(lots)
         if s is not None:
             _full_layout(doc, idx, customer, lots, total, s)
         else:
