@@ -1,4 +1,5 @@
 import io
+import re
 from datetime import date
 
 import pandas as pd
@@ -11,12 +12,37 @@ st.set_page_config(page_title="Σήμανση παλετών", page_icon="📦",
 st.title("📦 Σήμανση παλετών → Word")
 
 # ---- Ρυθμίσεις & κατάλογος προϊόντων ----
+if "customers" not in st.session_state:
+    st.session_state.customers = storage.load_customers()
 if "catalog_list" not in st.session_state:
     st.session_state.catalog_list = storage.load_catalog()
 
 with st.sidebar:
     st.header("Ρυθμίσεις")
-    customer = st.text_input("Επωνυμία στην επικεφαλίδα", "MA.GEO LTD")
+    customers = st.session_state.customers
+    customer = (st.selectbox("Πελάτης", customers) if customers
+                else st.text_input("Πελάτης", "MA.GEO LTD"))
+    with st.expander("Διαχείριση πελατών"):
+        with st.form("add_customer", clear_on_submit=True):
+            cust_text = st.text_area("Νέοι πελάτες (ένας ανά γραμμή)", height=100)
+            if st.form_submit_button("➕ Προσθήκη πελατών"):
+                known = {c.casefold() for c in customers}
+                added = []
+                for n in storage.parse_names(cust_text):
+                    if n.casefold() not in known:
+                        customers.append(n)
+                        known.add(n.casefold())
+                        added.append(n)
+                if added:
+                    storage.save_customers(customers)
+                    st.success("Προστέθηκαν: " + ", ".join(added))
+                else:
+                    st.warning("Δεν προστέθηκε κανένας νέος πελάτης.")
+        del_c = st.multiselect("Διαγραφή πελατών", customers)
+        if st.button("Διαγραφή πελατών") and del_c:
+            st.session_state.customers = [c for c in customers if c not in del_c]
+            storage.save_customers(st.session_state.customers)
+            st.rerun()
 
     st.subheader("Προϊόντα")
     st.dataframe(pd.DataFrame(st.session_state.catalog_list), hide_index=True, use_container_width=True)
@@ -154,5 +180,5 @@ st.caption(f"Σύνολο: {sum(s['Κιβώτια'] for s in summary)} κιβώ�
 if st.button("Δημιουργία Word", type="primary"):
     data = build_docx(customer, pallets)
     st.download_button("⬇️ Κατέβασμα .docx", data,
-                       file_name=f"{customer.replace(' ', '_')}_{date.today():%Y_%m_%d}.docx",
+                       file_name=f"{re.sub(r'[^0-9A-Za-zΑ-Ωα-ωΆ-Ώά-ώ._-]+', '_', customer).strip('_')}_{date.today():%Y_%m_%d}.docx",
                        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
