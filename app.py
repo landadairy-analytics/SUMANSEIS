@@ -1,12 +1,25 @@
 import io
 import re
-from datetime import date
+from datetime import date, datetime
 
 import pandas as pd
 import streamlit as st
 
 from generator import build_docx, parse_date, layout_for
 import storage
+
+
+def make_filename(customer: str) -> str:
+    """Μορφή: «2026.11.27 Όνομα Πελάτη.docx» (ημερομηνία δημιουργίας με ώρα Ελλάδας)."""
+    try:
+        from zoneinfo import ZoneInfo
+        today = datetime.now(ZoneInfo("Europe/Athens")).date()
+    except Exception:
+        today = date.today()
+    safe = re.sub(r'[\\/:*?"<>|]+', " ", str(customer))      # χαρακτήρες που δεν επιτρέπονται σε ονόματα αρχείων
+    safe = re.sub(r"\s+", " ", safe).strip(" .")
+    return f"{today:%Y.%m.%d} {safe}.docx"
+
 
 st.set_page_config(page_title="Σήμανση παλετών", page_icon="📦", layout="wide")
 st.title("📦 Σήμανση παλετών → Word")
@@ -180,5 +193,5 @@ st.caption(f"Σύνολο: {sum(s['Κιβώτια'] for s in summary)} κιβώ�
 if st.button("Δημιουργία Word", type="primary"):
     data = build_docx(customer, pallets)
     st.download_button("⬇️ Κατέβασμα .docx", data,
-                       file_name=f"{re.sub(r'[^0-9A-Za-zΑ-Ωα-ωΆ-Ώά-ώ._-]+', '_', customer).strip('_')}_{date.today():%Y_%m_%d}.docx",
+                       file_name=make_filename(customer),
                        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
