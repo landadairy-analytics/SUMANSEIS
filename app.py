@@ -134,6 +134,23 @@ edited = st.data_editor(
 st.session_state.last_rows = edited
 storage.save_rows(edited)                                  # αυτόματη αποθήκευση σε κάθε αλλαγή
 
+# ---- Κιλά ανά κιβώτιο (υπολογίζεται αυτόματα, μόνο για ανάγνωση) ----
+_kg = pd.to_numeric(edited["Κιλά"], errors="coerce")
+_ct = pd.to_numeric(edited["Κιβώτια"], errors="coerce")
+ratio = edited[["Παλέτα", "Προϊόν", "Ημ. παραγωγής", "Κιλά", "Κιβώτια"]].copy()
+ratio["Κιλά/κιβώτιο"] = (_kg / _ct.where(_ct > 0)).round(2)
+ratio = ratio.dropna(subset=["Κιλά/κιβώτιο"])
+if not ratio.empty:
+    st.caption("Κιλά ανά κιβώτιο, για κάθε γραμμή που συμπλήρωσες (υπολογίζεται αυτόματα):")
+    st.dataframe(
+        ratio, hide_index=True, use_container_width=True,
+        column_config={
+            "Παλέτα": st.column_config.NumberColumn(format="%d"),
+            "Κιβώτια": st.column_config.NumberColumn(format="%d"),
+            "Κιλά/κιβώτιο": st.column_config.NumberColumn(format="%.2f"),
+        },
+    )
+
 # ---- Έλεγχος & δημιουργία ----
 df = edited.dropna(subset=["Παλέτα", "Προϊόν", "Ημ. παραγωγής", "Κιλά", "Κιβώτια"]).copy()
 df["Προϊόν"] = df["Προϊόν"].astype(str).str.strip()
@@ -185,10 +202,24 @@ for no, g in df.sort_values("Παλέτα", kind="stable").groupby("Παλέτα
 for w in warnings:
     st.warning("⚠️ " + w)
 
+def fmt_kg(x: float) -> str:
+    return f"{x:.2f}".rstrip("0").rstrip(".")
+
+
+tot_pallets = len(summary)
+tot_lots = sum(s["LOT"] for s in summary)
+tot_cartons = sum(s["Κιβώτια"] for s in summary)
+tot_kg = sum(s["Καθαρό βάρος (kg)"] for s in summary)
+
 st.subheader("Σύνοψη")
-st.dataframe(pd.DataFrame(summary), hide_index=True, use_container_width=True)
-st.caption(f"Σύνολο: {sum(s['Κιβώτια'] for s in summary)} κιβώτια · "
-           f"{sum(s['Καθαρό βάρος (kg)'] for s in summary):g} kg")
+rows_view = [{**s, "Παλέτα": str(s["Παλέτα"])} for s in summary]
+rows_view.append({"Παλέτα": "ΣΥΝΟΛΟ", "LOT": tot_lots, "Κιβώτια": tot_cartons,
+                  "Καθαρό βάρος (kg)": round(tot_kg, 2), "Γράμματα πίνακα": ""})
+st.dataframe(pd.DataFrame(rows_view), hide_index=True, use_container_width=True)
+m1, m2, m3 = st.columns(3)
+m1.metric("Παλέτες", tot_pallets)
+m2.metric("Κιβώτια συνολικά", tot_cartons)
+m3.metric("Κιλά συνολικά", fmt_kg(tot_kg))
 
 if st.button("Δημιουργία Word", type="primary"):
     data = build_docx(customer, pallets)
