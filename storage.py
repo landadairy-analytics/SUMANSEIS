@@ -7,6 +7,7 @@ import pandas as pd
 DIR = Path(__file__).parent
 ROWS_FILE = DIR / "autosave_rows.csv"
 CATALOG_FILE = DIR / "catalog.json"
+CUSTOMERS_FILE = DIR / "customers.json"
 
 COLS = ["Παλέτα", "Προϊόν", "Ημ. παραγωγής", "Κιλά", "Κιβώτια"]
 
@@ -82,3 +83,30 @@ def parse_products(text: str) -> list:
         if name:
             out.append({"Προϊόν": name})
     return out
+
+
+def load_customers() -> list:
+    try:
+        if CUSTOMERS_FILE.exists():
+            data = json.loads(CUSTOMERS_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                names = [(d.get("Πελάτης") if isinstance(d, dict) else d) for d in data]
+                names = [str(n).strip() for n in names if n and str(n).strip()]
+                if names:
+                    return list(dict.fromkeys(names))
+    except Exception:
+        pass
+    return ["MA.GEO LTD"]
+
+
+def save_customers(names: list) -> None:
+    try:
+        CUSTOMERS_FILE.write_text(json.dumps(names, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def parse_names(text: str) -> list:
+    """Μία γραμμή = ένα όνομα. Ό,τι υπάρχει μετά από ; ή TAB αγνοείται."""
+    import re
+    return [n for n in (re.split(r"[;\t]", line)[0].strip() for line in str(text).splitlines()) if n]
