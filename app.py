@@ -89,7 +89,6 @@ with st.sidebar:
 
     st.divider()
     if st.button("🗑️ Νέα εργασία (καθαρισμός πίνακα)"):
-        storage.clear_rows()
         st.session_state.last_rows = storage.empty_rows()
         st.session_state.options_sig = None      # αναγκάζει νέο πίνακα με τα (κενά) δεδομένα
 
@@ -101,7 +100,7 @@ st.markdown("Συμπλήρωσε **μία γραμμή ανά LOT**. Ο αρι�
 # ---- Πίνακας εισαγωγής ----
 # Τρέχουσα κατάσταση του πίνακα (όπως ήταν στο τελευταίο refresh, με όλες τις αλλαγές σου)
 if "last_rows" not in st.session_state:
-    st.session_state.last_rows = storage.load_rows()      # αυτόματη ανάκτηση από τον δίσκο
+    st.session_state.last_rows = storage.empty_rows()     # κάθε νέα φόρτωση/ανανέωση σελίδας ξεκινά με κενό πίνακα
 current = st.session_state.last_rows
 used = [str(p).strip() for p in current["Προϊόν"].dropna() if str(p).strip()]
 # Λίστα επιλογών = κατάλογος + ό,τι ήδη χρησιμοποιείται στον πίνακα (ώστε να μη «χαλάσει» καμία γραμμή)
@@ -132,7 +131,6 @@ edited = st.data_editor(
     },
 )
 st.session_state.last_rows = edited
-storage.save_rows(edited)                                  # αυτόματη αποθήκευση σε κάθε αλλαγή
 
 # ---- Κιλά ανά κιβώτιο (υπολογίζεται αυτόματα, μόνο για ανάγνωση) ----
 _kg = pd.to_numeric(edited["Κιλά"], errors="coerce")
