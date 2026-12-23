@@ -36,7 +36,7 @@ def load_rows() -> pd.DataFrame:
                 return df
     except Exception:
         pass
-    return DEFAULT_ROWS.copy()
+    return empty_rows()          # κενός πίνακας στην πρώτη εκκίνηση
 
 
 def save_rows(df: pd.DataFrame) -> None:
